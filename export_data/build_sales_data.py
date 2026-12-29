@@ -29,7 +29,7 @@ COMM = collections.OrderedDict([
     ("soyoil", dict(code=902, name="Soybean oil", start=10, wasde_to_mt=1e6 / 2204.62262, wasde_unit="million pounds")),
 ])
 WASDE_RANGE = {"corn": (1500, 4500), "soybeans": (1000, 2500), "wheat": (400, 1500),
-               "soymeal": (8000, 20000), "soyoil": (500, 4000)}
+               "soymeal": (5000, 35000), "soyoil": (100, 6000)}
 FALLBACK_NAMES = {"2010": "Mexico", "5700": "China", "5880": "Japan", "5800": "South Korea", "3010": "Colombia"}
 NAME_FIX = {"KOREA, REPUBLIC OF": "South Korea", "KOREA, SOUTH": "South Korea", "UNITED KINGDOM": "United Kingdom"}
 
@@ -209,6 +209,8 @@ def get_wasde(today, labels, local_file, prev_latest, warnings):
                 lo, hi = WASDE_RANGE[cid]
                 if lo <= v <= hi:
                     got[cid] = v
+                else:
+                    warnings.append(f"WASDE {cid}: value {v} outside the expected range {lo}-{hi}, not used")
         m = re.search(r"Approved by the World Agricultural Outlook Board\s+([A-Z][a-z]+ \d{1,2}, \d{4})", text)
         if m:
             rel = dt.datetime.strptime(m.group(1), "%B %d, %Y").date().isoformat()
@@ -220,6 +222,9 @@ def get_wasde(today, labels, local_file, prev_latest, warnings):
     except Fail as e:
         warnings.append(f"WASDE not updated: {e}")
     prev = (prev_latest or {}).get("commodities", {})
+    for cid in COMM:
+        if cid not in got and not any(cid in w for w in warnings if w.startswith("WASDE")):
+            warnings.append(f"WASDE {cid}: no estimate found in the WASDE text")
     res = {}
     for cid in COMM:
         if cid in got:
