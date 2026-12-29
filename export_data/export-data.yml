@@ -1,0 +1,60 @@
+name: Update export inspection data
+
+on:
+  schedule:
+    - cron: '30 16,17,18 * * 1'
+    - cron: '30 16,17,18 * * 2'
+  workflow_dispatch:
+    inputs:
+      force:
+        description: 'Rebuild even if the latest week is already published (true/false)'
+        required: false
+        default: 'false'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: export-data
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Restore older FGIS years
+        uses: actions/cache@v4
+        with:
+          path: export_data/raw_cache
+          key: fgis-years-${{ github.run_id }}
+          restore-keys: fgis-years-
+      - name: Seed the first-published history (first run only)
+        run: |
+          mkdir -p data/exports
+          if [ ! -f data/exports/first_published.csv ]; then cp export_data/first_published_seed.csv data/exports/first_published.csv; fi
+      - name: Build the export data
+        env:
+          STRICT: ${{ github.event.schedule == '30 18 * * 2' && 'true' || 'false' }}
+          FORCE: ${{ github.event.inputs.force == 'true' && 'true' || 'false' }}
+        run: |
+          ARGS="--out data/exports --cache-dir export_data/raw_cache"
+          if [ "$STRICT" = "true" ]; then ARGS="$ARGS --strict"; fi
+          if [ "$FORCE" = "true" ]; then ARGS="$ARGS --force"; fi
+          python export_data/build_export_data.py $ARGS
+      - name: Save the result
+        run: |
+          git config user.name "lrp-data-bot"
+          git config user.email "lrp-data-bot@users.noreply.github.com"
+          git add data/exports
+          if git diff --cached --quiet; then
+            echo "Nothing new to save."
+          else
+            git commit -m "Export inspections data update"
+            git pull --rebase
+            git push
+          fi
