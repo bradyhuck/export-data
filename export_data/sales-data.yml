@@ -1,0 +1,50 @@
+name: Update export sales data
+
+on:
+  schedule:
+    - cron: '45 13,14,15 * * 4'
+    - cron: '45 15 * * 5'
+  workflow_dispatch:
+    inputs:
+      force:
+        description: 'Rebuild even if the week is already published'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: export-sales-data
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Cache older marketing years
+        uses: actions/cache@v4
+        with:
+          path: export_data/sales_cache
+          key: esr-years-${{ github.run_id }}
+          restore-keys: esr-years-
+      - name: Build sales data
+        env:
+          FAS_API_KEY: ${{ secrets.FAS_API_KEY }}
+        run: |
+          ARGS="--out data/exports --cache-dir export_data/sales_cache"
+          if [ "${{ github.event.schedule }}" = "45 15 * * 5" ]; then ARGS="$ARGS --strict"; fi
+          if [ "${{ github.event.inputs.force }}" = "true" ]; then ARGS="$ARGS --force"; fi
+          python export_data/build_sales_data.py $ARGS
+      - name: Commit data
+        run: |
+          git config user.name "lrp-data-bot"
+          git config user.email "lrp-data-bot@users.noreply.github.com"
+          git add data/exports
+          if git diff --cached --quiet; then echo "No changes"; exit 0; fi
+          git commit -m "Export sales data update"
+          git pull --rebase
+          git push
