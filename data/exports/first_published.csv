@@ -1,0 +1,13 @@
+commodity,marketing_year,week_number,week_ending,first_published_mt,recorded_on,source
+corn,2026/27,14,2026-12-03,1089341,2026-12-29,WA_GR101 archive (Dec 7 release)
+soybeans,2026/27,14,2026-12-03,1420216,2026-12-29,WA_GR101 archive (Dec 7 release)
+wheat,2026/27,27,2026-12-03,199407,2026-12-29,WA_GR101 archive (Dec 7 release)
+corn,2026/27,15,2026-12-10,1078934,2026-12-29,Stored weekly card value (no WA_GR101 archive)
+soybeans,2026/27,15,2026-12-10,1265376,2026-12-29,Stored weekly card value (no WA_GR101 archive)
+wheat,2026/27,28,2026-12-10,395027,2026-12-29,Stored weekly card value (no WA_GR101 archive)
+corn,2026/27,16,2026-12-17,984184,2026-12-29,WA_GR101 archive (Dec 21 release)
+soybeans,2026/27,16,2026-12-17,1161695,2026-12-29,WA_GR101 archive (Dec 21 release)
+wheat,2026/27,29,2026-12-17,431977,2026-12-29,WA_GR101 archive (Dec 21 release)
+corn,2026/27,17,2026-12-24,1160779,2026-12-29,WA_GR101 archive (Dec 28 release)
+soybeans,2026/27,17,2026-12-24,1513323,2026-12-29,WA_GR101 archive (Dec 28 release)
+wheat,2026/27,30,2026-12-24,225027,2026-12-29,WA_GR101 archive (Dec 28 release)
