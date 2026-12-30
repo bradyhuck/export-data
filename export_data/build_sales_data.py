@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Export Sales data job (public USDA FAS Export Sales Reporting data).
 
-Rebuilds the web JSON for corn, soybeans, wheat, soybean meal and soybean oil export SALES from the USDA FAS
+Rebuilds the web JSON for corn, soybeans, wheat, sorghum, soybean meal and soybean oil export SALES from the USDA FAS
 ESR API (free key, read only from the FAS_API_KEY environment variable, never written anywhere), checks the
 numbers, and writes JSON into data/exports/. Exit codes: 0 = published or nothing to do, 1 = check failed
 (nothing written), 2 = could not download a required file.
@@ -20,15 +20,16 @@ from build_export_data import Fail, fetch, dump, read_json, num, frac_str, five_
 CT = ZoneInfo("America/Chicago")
 API = "https://api.fas.usda.gov/api/esr/exports/commodityCode/{c}/allCountries/marketYear/{my}"
 API_COUNTRIES = "https://api.fas.usda.gov/api/esr/countries"
-ESR_BU = {"corn": 39.3683, "soybeans": 36.7437, "wheat": 36.7437}
+ESR_BU = {"corn": 39.3683, "soybeans": 36.7437, "wheat": 36.7437, "sorghum": 39.3683}
 COMM = collections.OrderedDict([
     ("corn", dict(code=401, name="Corn", start=9, wasde_to_mt=1e6 / 39.3683, wasde_unit="million bushels")),
     ("soybeans", dict(code=801, name="Soybeans", start=9, wasde_to_mt=1e6 / 36.7437, wasde_unit="million bushels")),
     ("wheat", dict(code=107, name="Wheat", start=6, wasde_to_mt=1e6 / 36.7437, wasde_unit="million bushels")),
+    ("sorghum", dict(code=701, name="Sorghum", start=9, wasde_to_mt=1e6 / 39.3683, wasde_unit="million bushels", optional=True)),
     ("soymeal", dict(code=901, name="Soybean meal", start=10, wasde_to_mt=1000 * 0.90718474, wasde_unit="thousand short tons")),
     ("soyoil", dict(code=902, name="Soybean oil", start=10, wasde_to_mt=1e6 / 2204.62262, wasde_unit="million pounds")),
 ])
-WASDE_RANGE = {"corn": (1500, 4500), "soybeans": (1000, 2500), "wheat": (400, 1500),
+WASDE_RANGE = {"corn": (1500, 4500), "soybeans": (1000, 2500), "wheat": (400, 1500), "sorghum": (10, 600),
                "soymeal": (5000, 35000), "soyoil": (100, 6000)}
 FALLBACK_NAMES = {"2010": "Mexico", "5700": "China", "5880": "Japan", "5800": "South Korea", "3010": "Colombia"}
 NAME_FIX = {"KOREA, REPUBLIC OF": "South Korea", "KOREA, SOUTH": "South Korea", "UNITED KINGDOM": "United Kingdom"}
@@ -146,7 +147,8 @@ def country_names(key, local_dir, warnings):
 def parse_wasde_all(text):
     out = {}
     heads = {"wheat": r"U\.S\. Wheat Supply and Use", "corn": r"U\.S\. Feed Grains? and Corn Supply and Use",
-             "soy": r"U\.S\. Soybeans and Products Supply and Use"}
+             "soy": r"U\.S\. Soybeans and Products Supply and Use",
+             "sorghum": r"U\.S\. Sorghum, Barley,? and Oats Supply and Use"}
     segs = {}
     for k, pat in heads.items():
         m = re.search(pat, text)
@@ -178,6 +180,10 @@ def parse_wasde_all(text):
         h, r = rows_of(segs["corn"])
         if r:
             out["corn"] = (h, r[0])
+    if "sorghum" in segs:
+        h, r = rows_of(segs["sorghum"])
+        if r:
+            out["sorghum"] = (h, r[0])
     if "soy" in segs:
         seg = segs["soy"]
         h, r = rows_of(seg)
@@ -203,6 +209,8 @@ def get_wasde(today, labels, local_file, prev_latest, warnings):
                 raise Fail("WASDE text not found", 2)
         parsed = parse_wasde_all(text)
         for cid, (hdr, vals) in parsed.items():
+            if cid not in labels:
+                continue
             idx = [i for i, y in enumerate(hdr) if y == labels[cid]]
             if idx:
                 v = vals[idx[-1]]
@@ -252,18 +260,30 @@ def run(args):
     for cid, c in COMM.items():
         cur_end = my_end_year(exp, c["start"])
         mys = {}
-        for ey in range(cur_end - 5, cur_end + 1):
-            force = (ey >= cur_end - 1) or args.force
-            rows = load_my(cid, ey, key, args.cache_dir, args.api_dir, force)
-            mys[ey] = weekly(rows)
-            rowsmy[(cid, ey)] = rows
+        try:
+            for ey in range(cur_end - 5, cur_end + 1):
+                force = (ey >= cur_end - 1) or args.force
+                rows = load_my(cid, ey, key, args.cache_dir, args.api_dir, force)
+                mys[ey] = weekly(rows)
+                rowsmy[(cid, ey)] = rows
+        except Fail as e:
+            if not c.get("optional") or e.code == 2 and "refused" in str(e):
+                raise
+            warnings.append(f"{cid}: skipped, could not load ESR data ({e})")
+            continue
         if not mys[cur_end]:
+            if c.get("optional"):
+                warnings.append(f"{cid}: skipped, no ESR data yet for {my_label(cur_end)}")
+                continue
             log(f"{cid}: no data yet for {my_label(cur_end)}")
             if args.strict:
                 raise Fail(f"strict: no ESR data for {cid} {my_label(cur_end)}")
             return 0
         per[cid] = (cur_end, mys)
-    latest_week = min(max(mys[cur_end]) for cid, (cur_end, mys) in per.items())
+    latest_week = min(max(mys[cur_end]) for cid, (cur_end, mys) in per.items() if not COMM[cid].get("optional"))
+    for cid in [k for k, (ce, my_) in per.items() if COMM[k].get("optional") and max(my_[ce]) != latest_week]:
+        warnings.append(f"{cid}: skipped, latest ESR week {max(per[cid][1][per[cid][0]])} differs from {latest_week}")
+        del per[cid]
     log(f"today {today}, latest ESR week {latest_week}, published {published}, expected {exp}")
     if published and latest_week < published:
         raise Fail(f"ESR latest week {latest_week} is older than published {published}")
@@ -278,20 +298,26 @@ def run(args):
             raise Fail(f"strict: ESR still at {latest_week}, expected {exp}")
         return 0
 
-    for cid, (cur_end, mys) in per.items():
-        for ey, wk in mys.items():
-            ds = [dt.date.fromisoformat(w) for w in wk]
-            if any((b - a).days != 7 for a, b in zip(ds, ds[1:])):
-                raise Fail(f"{cid} {my_label(ey)}: weeks not exactly 7 days apart (missing or duplicated week)")
-            for w, v in wk.items():
-                if v["commitments_mt"] != v["accumulated_exports_mt"] + v["outstanding_sales_mt"]:
-                    raise Fail(f"{cid} {my_label(ey)} {w}: commitments are not accumulated exports plus outstanding sales")
-        old = read_json(os.path.join(out_dir, f"sales_{cid}.json"))
-        if old:
-            n_new = {my_label(ey): len(wk) for ey, wk in mys.items()}
-            for lab, n_old in old.get("weeks_per_marketing_year", {}).items():
-                if lab in n_new and n_new[lab] < n_old:
-                    raise Fail(f"{cid} {lab}: week count fell from {n_old} to {n_new[lab]}")
+    for cid, (cur_end, mys) in list(per.items()):
+        try:
+            for ey, wk in mys.items():
+                ds = [dt.date.fromisoformat(w) for w in wk]
+                if any((b - a).days != 7 for a, b in zip(ds, ds[1:])):
+                    raise Fail(f"{cid} {my_label(ey)}: weeks not exactly 7 days apart (missing or duplicated week)")
+                for w, v in wk.items():
+                    if v["commitments_mt"] != v["accumulated_exports_mt"] + v["outstanding_sales_mt"]:
+                        raise Fail(f"{cid} {my_label(ey)} {w}: commitments are not accumulated exports plus outstanding sales")
+            old = read_json(os.path.join(out_dir, f"sales_{cid}.json"))
+            if old:
+                n_new = {my_label(ey): len(wk) for ey, wk in mys.items()}
+                for lab, n_old in old.get("weeks_per_marketing_year", {}).items():
+                    if lab in n_new and n_new[lab] < n_old:
+                        raise Fail(f"{cid} {lab}: week count fell from {n_old} to {n_new[lab]}")
+        except Fail as e:
+            if not COMM[cid].get("optional"):
+                raise
+            warnings.append(f"{cid}: skipped, check failed ({e})")
+            del per[cid]
 
     labels = {cid: my_label(per[cid][0]) for cid in per}
     wasde = get_wasde(today, labels, args.wasde_file, prev_latest, warnings)
@@ -370,8 +396,16 @@ def run(args):
                 cmap[code] = names.get(code, f"Country {code}")
             tot_c = [sum(d["c"][i] for d in by.values()) for i in range(len(wlist))]
             if tot_c and abs(tot_c[-1] - lists[ey][-1][1]["commitments_mt"]) > 0:
+                if c.get("optional"):
+                    warnings.append(f"{cid}: skipped, country rows do not add to the all-country total for {my_label(ey)}")
+                    outputs.pop(f"sales_{cid}.json", None)
+                    latest["commodities"].pop(cid, None)
+                    cmap = None
+                    break
                 raise Fail(f"{cid} {my_label(ey)}: country rows do not add to the all-country total")
             cmap.setdefault("_my", {})[my_label(ey)] = {"weeks": wlist, "by_country": by}
+        if cmap is None:
+            continue
         outputs[f"sales_countries_{cid}.json"] = {
             "commodity": cid, "commodity_name": c["name"], "units": "metric tons (MT), exact",
             "fields": {"c": "total commitments", "a": "accumulated exports", "o": "outstanding sales",
